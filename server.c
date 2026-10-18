@@ -49,7 +49,9 @@ int main(int argc, char *argv[]){
     socklen_t peer_addrlen = sizeof(peer_addr);
 
     int new_socketfd = -1;
-    while(1){
+
+    printf("server is listening to port: %s.....\n",argv[1]);
+    while(1){  
         new_socketfd = accept(socketfd, (struct sockaddr *)&peer_addr, &peer_addrlen); 
          /* the connection socket listening to the incoming connections and the os put them in queue the accept pop the first one and make new socket called client or connected socket (the listening socket just to grab them here) so we can listen to new connections coming when we deal with the current one add 
         peer_addr is filled by the function with the incoming source addressi
@@ -76,17 +78,23 @@ int main(int argc, char *argv[]){
             send(new_socketfd, res_headers, strlen(res_headers), 0);
             send(new_socketfd, res_body, strlen(res_body), 0);
         } else {
-            char res_status_line[] = "HTTP/1.1 404 OK\r\n";
+            char res_body[] = "<html><body><h1>404 Not Found</h1><p>The requested path does not exist.</p></body></html>\r\n";
+
+            char res_status_line[] = "HTTP/1.1 404 Not Found\r\n";
             send(new_socketfd, res_status_line, strlen(res_status_line), 0);
 
-            char res_headers[] = "Content-Type: text/html\r\nConnection: close";
+            char res_headers[100];
+            snprintf(res_headers, sizeof(res_headers), "Content-Type: text/html\r\nContent-Length: %ld\r\nConnection: close\r\n\r\n", strlen(res_body));
             send(new_socketfd, res_headers, strlen(res_headers), 0);
+
+            send(new_socketfd, res_body, strlen(res_body), 0);
         }
 
         //close fucntion starts the process of shutdown the socket 
         //the os doen't destroy it immediately just put it in TIME_WAIT state for about a minute to avoid the new process use this port receive old packets were still coming
         //using setsockopt with SO_REUSEADDR solves this and make the new socket bypass and take teh port immediately 
         //the os do this auto also when the program is stopped as the err() functions triggers so no need for the close(socketfd)
+        //it also send tcp fin to the client to end the tcp connection but the browser itself only understand http so it thinks the tcp connection cut due to crash so we use connection close header to prepare it
         close(new_socketfd);
     }
 }
