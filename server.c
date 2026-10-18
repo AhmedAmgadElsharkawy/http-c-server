@@ -48,33 +48,42 @@ int main(int argc, char *argv[]){
     struct sockaddr_storage peer_addr; 
     socklen_t peer_addrlen = sizeof(peer_addr);
 
-    int new_socketfd = accept(socketfd, (struct sockaddr *)&peer_addr, &peer_addrlen); 
-     /* the connection socket listening to the incoming connections and the os put them in queue the accept pop the first one and make new socket called client or connected socket (the listening socket just to grab them here) so we can listen to new connections coming when we deal with the current one add 
-    peer_addr is filled by the function with the incoming source addressi
-    peer_addr argument is built to be struct sockadd but it is small and overflow with ipv6 so we use the so    struct sockaddr_storage and cast it with the given peer_addrlen*/
-    if (new_socketfd == -1)
-        err(EXIT_FAILURE, "accept");
-    
-    char buf[MAX_RECV_BUFFER_LEN];
-    int num_recv_bytes = recv(new_socketfd, buf, MAX_RECV_BUFFER_LEN, 0); //the second arg is generic pointer (any type). this fucntion to get the data out of the socket file.
-                                                                            
+    int new_socketfd = -1;
+    while(1){
+        new_socketfd = accept(socketfd, (struct sockaddr *)&peer_addr, &peer_addrlen); 
+         /* the connection socket listening to the incoming connections and the os put them in queue the accept pop the first one and make new socket called client or connected socket (the listening socket just to grab them here) so we can listen to new connections coming when we deal with the current one add 
+        peer_addr is filled by the function with the incoming source addressi
+        peer_addr argument is built to be struct sockadd but it is small and overflow with ipv6 so we use the so    struct sockaddr_storage and cast it with the given peer_addrlen*/
+        if (new_socketfd == -1)
+            err(EXIT_FAILURE, "accept");
+        
+        char buf[MAX_RECV_BUFFER_LEN];
+        int num_recv_bytes = recv(new_socketfd, buf, MAX_RECV_BUFFER_LEN, 0); //the second arg is generic pointer (any type). this fucntion to get the data out of the socket file.
+                                                                                
 
-     
-    char *req_method = strtok(buf," ");
-    char *req_path = strtok(NULL," ");
-    printf("%s", req_method);
-    printf("%s", req_path);
+         
+        char *req_method = strtok(buf," "); //string token gives pointer to the first token using the given delimeter
+        char *req_path = strtok(NULL," "); //it stores the last string so 1st arg = NULL gives pointer to the second token
 
+        if(strcmp(req_path, "/") == 0 && strcmp(req_method, "GET") == 0){
+            char res_status_line[] = "HTTP/1.1 200 OK\r\n"; // as we use http/1.1 the default that the connection keep alive so the browser will think it is still alive and send the tcp packets which can trigger and false him that there is an error not conncetion closed so we had to add connection close header if we will close it after the req res cycle finish
+            int sent_bytes_num = send(new_socketfd, res_status_line, strlen(res_status_line), 0);
+            char res_body[] = "<html><body><h1>HI!</h1></body></html>\r\n";
 
+            char res_headers[100];
+            snprintf(res_headers, sizeof(res_headers),"Content-Type: text/html\r\nContent-Length:%ld\r\n\r\n", strlen(res_body)); //without content type and with persistent connection of http/1,1, the client wait until the connection closed below
+           
+            sent_bytes_num = send(new_socketfd, res_headers, strlen(res_headers), 0);
+            sent_bytes_num = send(new_socketfd, res_body, strlen(res_body), 0);
+        } else {
+            char res_status_line[] = "HTTP/1.1 404 OK\r\n";
+            int sent_bytes_num = send(new_socketfd, res_status_line, strlen(res_status_line), 0);
+        }
 
-
-
-
-
-
-    //close fucntion starts the process of shutdown the socket 
-    //the os doen't destroy it immediately just put it in TIME_WAIT state for about a minute to avoid the new process use this port receive old packets were still coming
-    //using setsockopt with SO_REUSEADDR solves this and make the new socket bypass and take teh port immediately 
-    close(new_socketfd);
-    close(socketfd);
+        //close fucntion starts the process of shutdown the socket 
+        //the os doen't destroy it immediately just put it in TIME_WAIT state for about a minute to avoid the new process use this port receive old packets were still coming
+        //using setsockopt with SO_REUSEADDR solves this and make the new socket bypass and take teh port immediately 
+        //the os do this auto also when the program is stopped as the err() functions triggers so no need for the close(socketfd)
+        close(new_socketfd);
+    }
 }
