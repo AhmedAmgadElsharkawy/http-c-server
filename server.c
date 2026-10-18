@@ -67,17 +67,20 @@ int main(int argc, char *argv[]){
 
         if(strcmp(req_path, "/") == 0 && strcmp(req_method, "GET") == 0){
             char res_status_line[] = "HTTP/1.1 200 OK\r\n"; // as we use http/1.1 the default that the connection keep alive so the browser will think it is still alive and send the tcp packets which can trigger and false him that there is an error not conncetion closed so we had to add connection close header if we will close it after the req res cycle finish
-            int sent_bytes_num = send(new_socketfd, res_status_line, strlen(res_status_line), 0);
+            send(new_socketfd, res_status_line, strlen(res_status_line), 0);
             char res_body[] = "<html><body><h1>HI!</h1></body></html>\r\n";
 
             char res_headers[100];
-            snprintf(res_headers, sizeof(res_headers),"Content-Type: text/html\r\nContent-Length:%ld\r\n\r\n", strlen(res_body)); //without content type and with persistent connection of http/1,1, the client wait until the connection closed below
+            snprintf(res_headers, sizeof(res_headers),"Content-Type: text/html\r\nContent-Length:%ld\r\nConnection: close\r\n\r\n", strlen(res_body)); //without content type and with persistent connection of http/1,1, the client wait until the connection closed below
            
-            sent_bytes_num = send(new_socketfd, res_headers, strlen(res_headers), 0);
-            sent_bytes_num = send(new_socketfd, res_body, strlen(res_body), 0);
+            send(new_socketfd, res_headers, strlen(res_headers), 0);
+            send(new_socketfd, res_body, strlen(res_body), 0);
         } else {
             char res_status_line[] = "HTTP/1.1 404 OK\r\n";
-            int sent_bytes_num = send(new_socketfd, res_status_line, strlen(res_status_line), 0);
+            send(new_socketfd, res_status_line, strlen(res_status_line), 0);
+
+            char res_headers[] = "Content-Type: text/html\r\nConnection: close";
+            send(new_socketfd, res_headers, strlen(res_headers), 0);
         }
 
         //close fucntion starts the process of shutdown the socket 
