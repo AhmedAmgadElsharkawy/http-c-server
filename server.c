@@ -9,11 +9,16 @@
 #include <stdlib.h>
 #include <err.h>
 #include <string.h>
+#include <stdbool.h>
+
+#include <signal.h> 
 
 #define LISTEN_BACKLOG 20
-#define MAX_RECV_BUFFER_LEN 1000
+#define MAX_RECV_BUFFER_LEN 10000
 
 int main(int argc, char *argv[]){
+    signal(SIGPIPE, SIG_IGN); //stop the process from crashing when the connection is terminated while sending or receiving and just return error or -1
+
     if (argc != 2) {
         fprintf(stderr, "Usage: %s port\n", argv[0]);
         exit(EXIT_FAILURE);
@@ -56,17 +61,104 @@ int main(int argc, char *argv[]){
          /* the connection socket listening to the incoming connections and the os put them in queue the accept pop the first one and make new socket called client or connected socket (the listening socket just to grab them here) so we can listen to new connections coming when we deal with the current one add 
         peer_addr is filled by the function with the incoming source addressi
         peer_addr argument is built to be struct sockadd but it is small and overflow with ipv6 so we use the so    struct sockaddr_storage and cast it with the given peer_addrlen*/
+        // http/1.1 is serial the client waits for the response before sending new request
+        // assumed no 
         if (new_socketfd == -1)
             err(EXIT_FAILURE, "accept");
         
         char buf[MAX_RECV_BUFFER_LEN];
-        int num_recv_bytes = recv(new_socketfd, buf, MAX_RECV_BUFFER_LEN, 0); //the second arg is generic pointer (any type). this fucntion to get the data out of the socket file.
-                                                                                
+        long counter = 0, remaining_content_length = 0, req_content_length = 0;
+        char *req_headers_crlf_ptr = NULL, *req_method = NULL, *req_path = NULL, *req_version, *req_transfer_encoding = NULL;
+        bool req_content_length_received = false, req_transfer_encoding_received= false;
+        
+        while(counter < MAX_RECV_BUFFER_LEN && !req_headers_crlf_ptr){
+            long num_recv_bytes = recv(new_socketfd, buf + counter, MAX_RECV_BUFFER_LEN - counter, 0); 
+             if (num_recv_bytes <= 0) {
+                // Client disconnected (0) or error (-1)
+                //do something after seperating in outter function
+                printf("client disconnected while receiving the body");
+                exit(-1);
+            }
+            if(counter < 3)
+               req_headers_crlf_ptr = memmem(buf, counter + num_recv_bytes, "\r\n\r\n", 4);
+            else
+               req_headers_crlf_ptr = memmem(buf + counter - 3, num_recv_bytes + 3, "\r\n\r\n", 4);
+            if(req_headers_crlf_ptr != NULL){
+                // get content-length and recv the remaining reqi
+                *req_headers_crlf_ptr = '\0';   //to stop the strtok from going to the body
+            
+                char *req_buf_saver = NULL;
+                char *req_line_saver = NULL;
+                char *req_line = strtok_r(buf, "\r\n", &req_buf_saver);
+                req_method = strtok_r(req_line, " ", &req_line_saver);
+                req_path = strtok_r(NULL," ", &req_line_saver);
+                req_version = strtok_r(NULL, " ", &req_line_saver);
+                
+                char *req_header = strtok_r(NULL, "\r\n", &req_buf_saver);
+                char *req_header_saver = NULL;
+                while(req_header && (!req_content_length || !req_transfer_encoding_received)){
+                    char *colon = strchr(req_header, ':'); //cann't sep using strtok and ":" because date header value has colon and can't seperate using " " because strtok and space bc the header can be key:value or key: value1, value2
+                    if (!colon){
+                        // To-Do: better send error and close the connection and continue to accept next reqs
+                        printf("Bad Request: no colon in the header");
+                        exit(-1);
+                    }
+                    *colon = '\0';
+                    char *req_header_key   = req_header;
+                    char *req_header_value = colon + 1;
+                    while (*req_header_value == ' ' || *req_header_value == '\t') req_header_value++;
+                    if(!req_content_length_received && strcasecmp(req_header_key, "Content-Length") == 0){
+                        req_content_length = strtol(req_header_value, NULL, 10);
+                        req_content_length_received = true;
+                    }
+                    if(!req_transfer_encoding_received && strcasecmp(req_header_key, "Transfer-Encoding") == 0){
+                        req_transfer_encoding = req_header_value;
+                        req_transfer_encoding_received = true;
+                    }
+                    req_header = strtok_r(NULL, "\r\n", &req_buf_saver);
+                }
+            }
+            counter += num_recv_bytes; 
+        }
 
-         
-        char *req_method = strtok(buf," "); //string token gives pointer to the first token using the given delimeter
-        char *req_path = strtok(NULL," "); //it stores the last string so 1st arg = NULL gives pointer to the second token
+        if(req_headers_crlf_ptr == NULL){
+            printf("req buf overflow");
+            exit(-1);
+        }
+        if(req_content_length_received && req_transfer_encoding_received){
+            printf("bad request: CL and TE headers");
+            exit(-1);
+        } 
+        if(req_transfer_encoding_received){
+            printf("Not supported Transfer Encoding");
+            exit(-1);
+        }
 
+
+        remaining_content_length = req_content_length - (buf + counter - (req_headers_crlf_ptr + 4 )); //handle partial received body with the headers
+        if(remaining_content_length > MAX_RECV_BUFFER_LEN - counter){ //no enough space for the body
+            printf("req buf overflow"); 
+            exit(-1);
+        }
+
+        while(remaining_content_length > 0){
+            long num_recv_bytes = recv(new_socketfd, buf + counter, MAX_RECV_BUFFER_LEN - counter, 0);
+            if (num_recv_bytes <= 0) {
+                // Client disconnected (0) or error (-1)
+                //do something after seperating in outter function
+                printf("client disconnected while receiving the body");
+                exit(-1);
+            }
+            counter += num_recv_bytes;
+            remaining_content_length -= num_recv_bytes; 
+        }
+         //the second arg is generic pointer (any type). this fucntion to get the data out of the socket file.
+                                                                              //recv tries to grab as much data as it can from the socket buffer
+         // recv waits until there is at least one byte there to grab in the buffer and returns the min(data_rec, our_buf_remaining_size) immediately and doesn't wait the full message
+         // the message can come on two tcp segments so this code will fail must be while loop 
+         // to know when to stop make while loop of recv until there is CRLF (\r\n\r\n) received in the chunk
+         // what before this CRLF is the headers read the content-length to know the remaining 
+        
         if(strcmp(req_path, "/") == 0 && strcmp(req_method, "GET") == 0){
             char res_status_line[] = "HTTP/1.1 200 OK\r\n"; // as we use http/1.1 the default that the connection keep alive so the browser will think it is still alive and send the tcp packets which can trigger and false him that there is an error not conncetion closed so we had to add connection close header if we will close it after the req res cycle finish
             send(new_socketfd, res_status_line, strlen(res_status_line), 0);
