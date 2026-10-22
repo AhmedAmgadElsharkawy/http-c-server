@@ -190,7 +190,7 @@ int recv_all(int socketfd, char buf[], long buf_len, ParsedReq *parsed_req){
                 char *req_header_value = colon + 1;
                 while (*req_header_value == ' ' || *req_header_value == '\t') req_header_value++;
                 if(!req_content_length_received && strcasecmp(req_header_key, "Content-Length") == 0){ 
-                    if(parse_lnum(req_header_value, &req_content_length)){
+                    if(!parse_lnum(req_header_value, &req_content_length)){
                         parsed_req->msg = "invalid content length";
                         return 0;
                     }
