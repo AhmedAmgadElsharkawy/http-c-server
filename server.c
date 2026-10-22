@@ -11,7 +11,8 @@
 #include <string.h>
 #include <stdbool.h>
 
-#include <signal.h> 
+#include <signal.h>
+#include <limits.h>
 
 #define LISTEN_BACKLOG 20
 #define MAX_RECV_BUFFER_LEN 10000
@@ -27,9 +28,9 @@ typedef struct {
     char *msg;
 } ParsedReq;
 
-
 int recv_all(int socketfd, char buf[], long buf_len, ParsedReq *parsed_req);
-
+int send_all(int socketfd, char *msg, long msg_len);
+static bool parse_lnum(const char *s, long *out);
 
 int main(int argc, char *argv[]){
     signal(SIGPIPE, SIG_IGN); //stop the process from crashing when the connection is terminated while sending or receiving and just return error or -1
@@ -77,47 +78,46 @@ int main(int argc, char *argv[]){
         peer_addr is filled by the function with the incoming source addressi
         peer_addr argument is built to be struct sockadd but it is small and overflow with ipv6 so we use the so    struct sockaddr_storage and cast it with the given peer_addrlen*/
         // http/1.1 is serial the client waits for the response before sending new request
-        // assumed no 
         if (new_socketfd == -1)
             err(EXIT_FAILURE, "accept");
         
         char buf[MAX_RECV_BUFFER_LEN];
         ParsedReq parsed_req = {0};
 
-        int recv_status = recv_all(new_socketfd, buf, MAX_RECV_BUFFER_LEN, &parsed_req);
-        if(!recv_status){
+        if(!recv_all(new_socketfd, buf, MAX_RECV_BUFFER_LEN, &parsed_req)){
             printf("error: %s", parsed_req.msg); // send the msg to the client 
             close(new_socketfd);
             continue;
         }
-         //the second arg is generic pointer (any type). this fucntion to get the data out of the socket file.
-         //recv tries to grab as much data as it can from the socket buffer
-         // recv waits until there is at least one byte there to grab in the buffer and returns the min(data_rec, our_buf_remaining_size) immediately and doesn't wait the full message
-         // the message can come on two tcp segments so this code will fail must be while loop 
-         // to know when to stop make while loop of recv until there is CRLF (\r\n\r\n) received in the chunk
-         // what before this CRLF is the headers read the content-length to know the remaining 
-        
-        if(strcmp(parsed_req.req_path, "/") == 0 && strcmp(parsed_req.req_method, "GET") == 0){
-            char res_status_line[] = "HTTP/1.1 200 OK\r\n"; // as we use http/1.1 the default that the connection keep alive so the browser will think it is still alive and send the tcp packets which can trigger and false him that there is an error not conncetion closed so we had to add connection close header if we will close it after the req res cycle finish
-            send(new_socketfd, res_status_line, strlen(res_status_line), 0);
-            char res_body[] = "<html><body><h1>HI!</h1></body></html>\r\n";
 
-            char res_headers[100];
-            snprintf(res_headers, sizeof(res_headers),"Content-Type: text/html\r\nContent-Length:%ld\r\nConnection: close\r\n\r\n", strlen(res_body)); //without content type and with persistent connection of http/1,1, the client wait until the connection closed below
-           
-            send(new_socketfd, res_headers, strlen(res_headers), 0);
-            send(new_socketfd, res_body, strlen(res_body), 0);
-        } else {
-            char res_body[] = "<html><body><h1>404 Not Found</h1><p>The requested path does not exist.</p></body></html>\r\n";
+        char *res_status_line;
+        char res_headers[100];
+        char *res_body;
+        if(strcmp(parsed_req.req_path, "/") != 0){ //path is case sensitive but the method is insensitive
+            res_status_line = "HTTP/1.1 404 Not Found\r\n";
+            res_body = "<html><body><h1>404 Not Found</h1><p>The requested path does not exist.</p></body></html>\r\n";
+        } else if(strcasecmp(parsed_req.req_method, "GET") != 0){
+            res_status_line = "HTTP/1.1 405 Method Not Allowed\r\nAllow: GET";
+            res_body = "<html><body><h1>405 method Not Allowed</h1><p>The method is not allowed.</p><p>Allowed methods: GET</p></body></html>\r\n"; 
+        }
+        else{
+            res_status_line = "HTTP/1.1 200 OK\r\n"; // as we use http/1.1 the default that the connection keep alive so the browser will think it is still alive and send the tcp packets which can trigger and false him that there is an error not conncetion closed so we had to add connection close header if we will close it after the req res cycle finish
+            res_body = "<html><body><h1>HI!</h1></body></html>\r\n"; 
+        }
 
-            char res_status_line[] = "HTTP/1.1 404 Not Found\r\n";
-            send(new_socketfd, res_status_line, strlen(res_status_line), 0);
+        snprintf(res_headers, sizeof(res_headers),"Content-Type: text/html\r\nContent-Length:%ld\r\nConnection: close\r\n\r\n", strlen(res_body)); //without content type and with persistent connection of http/1,1, the client wait until the connection closed below
+        if(!send_all(new_socketfd, res_status_line, strlen(res_status_line))){
+            printf("error: sending res status line failed");
+            close(new_socketfd);
+        }
+        if(!send_all(new_socketfd, res_headers, strlen(res_headers))){
+            printf("error: sending res headers failed");
+            close(new_socketfd);
+        }
 
-            char res_headers[100];
-            snprintf(res_headers, sizeof(res_headers), "Content-Type: text/html\r\nContent-Length: %ld\r\nConnection: close\r\n\r\n", strlen(res_body));
-            send(new_socketfd, res_headers, strlen(res_headers), 0);
-
-            send(new_socketfd, res_body, strlen(res_body), 0);
+        if(!send_all(new_socketfd, res_body, strlen(res_body))){
+            printf("sending res body failed");
+            close(new_socketfd);
         }
 
         //close fucntion starts the process of shutdown the socket 
@@ -138,11 +138,16 @@ int recv_all(int socketfd, char buf[], long buf_len, ParsedReq *parsed_req){
     bool req_content_length_received = false, req_transfer_encoding_received= false;
     
     while(counter < buf_len && !req_headers_crlf_ptr){
+        //the second arg is generic pointer (any type). this fucntion to get the data out of the socket file.
+        //recv tries to grab as much data as it can from the socket buffer
+        // recv waits until there is at least one byte there to grab in the buffer and returns the min(data_rec, our_buf_remaining_size) immediately and doesn't wait the full message
+        // the message can come on two tcp segments so this code will fail must be while loop 
+        // to know when to stop make while loop of recv until there is CRLF (\r\n\r\n) received in the chunk
+        // what before this CRLF is the headers read the content-length to know the remaining
         long num_recv_bytes = recv(socketfd, buf + counter, buf_len - counter, 0); 
          if (num_recv_bytes <= 0) {
             // Client disconnected (0) or error (-1)
-            //do something after seperating in outter function
-            parsed_req->msg = "client disconnected while receiving the body";
+            parsed_req->msg = "client disconnected while receiving the req";
             return 0;
         }
         if(counter < 3)
@@ -181,8 +186,11 @@ int recv_all(int socketfd, char buf[], long buf_len, ParsedReq *parsed_req){
                 char *req_header_key   = req_header;
                 char *req_header_value = colon + 1;
                 while (*req_header_value == ' ' || *req_header_value == '\t') req_header_value++;
-                if(!req_content_length_received && strcasecmp(req_header_key, "Content-Length") == 0){
-                    req_content_length = strtol(req_header_value, NULL, 10);
+                if(!req_content_length_received && strcasecmp(req_header_key, "Content-Length") == 0){ 
+                    if(parse_lnum(req_header_value, &req_content_length)){
+                        parsed_req->msg = "invalid content length";
+                        return 0;
+                    }
                     req_content_length_received = true;
                 }
                 if(!req_transfer_encoding_received && strcasecmp(req_header_key, "Transfer-Encoding") == 0){
@@ -219,7 +227,6 @@ int recv_all(int socketfd, char buf[], long buf_len, ParsedReq *parsed_req){
         long num_recv_bytes = recv(socketfd, buf + counter, buf_len - counter, 0);
         if (num_recv_bytes <= 0) {
             // Client disconnected (0) or error (-1)
-            //do something after seperating in outter function
             parsed_req->msg = "client disconnected while receiving the body";
             return 0;
         }
@@ -235,4 +242,42 @@ int recv_all(int socketfd, char buf[], long buf_len, ParsedReq *parsed_req){
     if(req_content_length > 0)
         parsed_req->req_body = req_headers_crlf_ptr + 4; 
     return 1;
+}
+
+
+int send_all(int socketfd, char *msg, long msg_len){
+    long total_sent = 0;       
+    long bytes_left = msg_len;
+    while(bytes_left > 0){   
+        long num_sent_bytes = send(socketfd, msg + total_sent, bytes_left, 0);
+        if(num_sent_bytes == -1){
+            return 0; 
+        }
+        total_sent += num_sent_bytes;
+        bytes_left -= num_sent_bytes;
+    }
+    return 1;
+}
+
+
+bool parse_lnum(const char *s, long *out)
+{
+    long v = 0;
+
+    if (s == NULL || *s == '\0')
+        return false;                     // empty is not a number
+
+    for (const char *p = s; *p != '\0'; p++) {
+        if (*p < '0' || *p > '9')
+            return false;                 // ANY other char -> invalid 
+
+        long d = *p - '0';
+        if (v > (LONG_MAX - d) / 10)
+            return false;                 // overflow -> invalid 
+
+        v = v * 10 + d;
+    }
+
+    *out = v;
+    return true;
 }
