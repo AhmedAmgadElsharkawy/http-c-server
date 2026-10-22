@@ -28,6 +28,7 @@ typedef struct {
     char *msg;
 } ParsedReq;
 
+int recvtimeout(int s, char *buf, int len, int timeout);
 int recv_all(int socketfd, char buf[], long buf_len, ParsedReq *parsed_req);
 int send_all(int socketfd, char *msg, long msg_len);
 static bool parse_lnum(const char *s, long *out);
@@ -97,7 +98,7 @@ int main(int argc, char *argv[]){
             res_status_line = "HTTP/1.1 404 Not Found\r\n";
             res_body = "<html><body><h1>404 Not Found</h1><p>The requested path does not exist.</p></body></html>\r\n";
         } else if(strcasecmp(parsed_req.req_method, "GET") != 0){
-            res_status_line = "HTTP/1.1 405 Method Not Allowed\r\nAllow: GET";
+            res_status_line = "HTTP/1.1 405 Method Not Allowed\r\n";
             res_body = "<html><body><h1>405 method Not Allowed</h1><p>The method is not allowed.</p><p>Allowed methods: GET</p></body></html>\r\n"; 
         }
         else{
@@ -144,10 +145,12 @@ int recv_all(int socketfd, char buf[], long buf_len, ParsedReq *parsed_req){
         // the message can come on two tcp segments so this code will fail must be while loop 
         // to know when to stop make while loop of recv until there is CRLF (\r\n\r\n) received in the chunk
         // what before this CRLF is the headers read the content-length to know the remaining
-        long num_recv_bytes = recv(socketfd, buf + counter, buf_len - counter, 0); 
+        long num_recv_bytes = recvtimeout(socketfd, buf + counter, buf_len - counter, 10); 
          if (num_recv_bytes <= 0) {
-            // Client disconnected (0) or error (-1)
-            parsed_req->msg = "client disconnected while receiving the req";
+            if(num_recv_bytes == -2)
+                parsed_req->msg = "recv timeout";
+            else
+                parsed_req->msg = "client disconnected while receiving the req";
             return 0;
         }
         if(counter < 3)
@@ -224,10 +227,12 @@ int recv_all(int socketfd, char buf[], long buf_len, ParsedReq *parsed_req){
     }
 
     while(remaining_content_length > 0){
-        long num_recv_bytes = recv(socketfd, buf + counter, buf_len - counter, 0);
+        long num_recv_bytes = recvtimeout(socketfd, buf + counter, buf_len - counter, 10);
         if (num_recv_bytes <= 0) {
-            // Client disconnected (0) or error (-1)
-            parsed_req->msg = "client disconnected while receiving the body";
+            if(num_recv_bytes == -2)
+                parsed_req->msg = "recv Timeout";
+            else
+                parsed_req->msg = "client disconnected while receiving the body";
             return 0;
         }
         counter += num_recv_bytes;
@@ -260,24 +265,39 @@ int send_all(int socketfd, char *msg, long msg_len){
 }
 
 
+int recvtimeout(int s, char *buf, int len, int timeout)
+{
+    fd_set fds; //A collection (or set) of file descriptors that to monitor simultaneously.
+    int n;
+    struct timeval tv;
+    // set up the file descriptor set
+    FD_ZERO(&fds); // empty the file descriptors set
+    FD_SET(s, &fds); // add the file descriptor
+    // set up the struct timeval for the timeout
+    tv.tv_sec = timeout;
+    tv.tv_usec = 0;
+    // wait until timeout or data received
+    n = select(s+1, &fds, NULL, NULL, &tv); // watch and select the ready fd if there is no one responed in tv time interval stop it
+    if (n == 0) return-2; // timeout!
+    if (n ==-1) return-1; // error
+    // data must be here, so do a normal recv()
+    return recv(s, buf, len, 0);
+}
+
+
 bool parse_lnum(const char *s, long *out)
 {
     long v = 0;
-
     if (s == NULL || *s == '\0')
         return false;                     // empty is not a number
-
     for (const char *p = s; *p != '\0'; p++) {
         if (*p < '0' || *p > '9')
             return false;                 // ANY other char -> invalid 
-
         long d = *p - '0';
         if (v > (LONG_MAX - d) / 10)
             return false;                 // overflow -> invalid 
-
         v = v * 10 + d;
     }
-
     *out = v;
     return true;
 }
