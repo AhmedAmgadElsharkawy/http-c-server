@@ -97,16 +97,19 @@ int main(int argc, char *argv[]){
         if(strcmp(parsed_req.req_path, "/") != 0){ //path is case sensitive but the method is insensitive
             res_status_line = "HTTP/1.1 404 Not Found\r\n";
             res_body = "<html><body><h1>404 Not Found</h1><p>The requested path does not exist.</p></body></html>\r\n";
+            snprintf(res_headers, sizeof(res_headers),"Content-Type: text/html\r\nContent-Length:%zu\r\nConnection: close\r\nAllow: GET\r\n\r\n", strlen(res_body)); //without content type and with persistent connection of http/1,1, the client wait until the connection closed below
         } else if(strcasecmp(parsed_req.req_method, "GET") != 0){
             res_status_line = "HTTP/1.1 405 Method Not Allowed\r\n";
             res_body = "<html><body><h1>405 method Not Allowed</h1><p>The method is not allowed.</p><p>Allowed methods: GET</p></body></html>\r\n"; 
+            snprintf(res_headers, sizeof(res_headers),"Content-Type: text/html\r\nContent-Length:%zu\r\nConnection: close\r\n\r\n", strlen(res_body));
         }
         else{
             res_status_line = "HTTP/1.1 200 OK\r\n"; // as we use http/1.1 the default that the connection keep alive so the browser will think it is still alive and send the tcp packets which can trigger and false him that there is an error not conncetion closed so we had to add connection close header if we will close it after the req res cycle finish
-            res_body = "<html><body><h1>HI!</h1></body></html>\r\n"; 
+            res_body = "<html><body><h1>HI!</h1></body></html>\r\n";
+            snprintf(res_headers, sizeof(res_headers),"Content-Type: text/html\r\nContent-Length:%zu\r\nConnection: close\r\n\r\n", strlen(res_body));
         }
 
-        snprintf(res_headers, sizeof(res_headers),"Content-Type: text/html\r\nContent-Length:%ld\r\nConnection: close\r\n\r\n", strlen(res_body)); //without content type and with persistent connection of http/1,1, the client wait until the connection closed below
+
         if(!send_all(new_socketfd, res_status_line, strlen(res_status_line))){
             printf("error: sending res status line failed");
             close(new_socketfd);
