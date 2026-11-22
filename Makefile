@@ -1,7 +1,6 @@
 CC        := gcc
-CFLAGS    := -std=c11 -Wall -Wextra -Werror -pedantic -D_GNU_SOURCE -g -Iinclude
-LDFLAGS   :=
-TARGET    := build/http_server
+CFLAGS    := -Iinclude
+TARGET    := build/http_c_server
 
 SRC_DIR   := src
 BUILD_DIR := build
@@ -15,11 +14,9 @@ DEPS      := $(OBJS:.o=.d)
 
 all: $(TARGET)
 
-# Link final server binary
 $(TARGET): $(OBJS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS)
+	$(CC) $(CFLAGS) $^ -o $@
 
-# Compile .c to .o and generate header dependency (.d) files
 $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c | $(OBJ_DIR)
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
@@ -29,5 +26,4 @@ $(BUILD_DIR) $(OBJ_DIR):
 clean:
 	rm -rf $(BUILD_DIR)
 
-# Include auto-generated header dependencies if they exist
 -include $(DEPS)
