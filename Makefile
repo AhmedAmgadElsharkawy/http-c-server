@@ -10,7 +10,7 @@ SRCS      := $(wildcard $(SRC_DIR)/*.c)
 OBJS      := $(patsubst $(SRC_DIR)/%.c,$(OBJ_DIR)/%.o,$(SRCS))
 DEPS      := $(OBJS:.o=.d)
 
-.PHONY: all clean
+.PHONY: all docs clean
 
 all: $(TARGET)
 
@@ -22,6 +22,9 @@ $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c | $(OBJ_DIR)
 
 $(BUILD_DIR) $(OBJ_DIR):
 	mkdir -p $@
+
+docs:
+	doxygen doxygen.txt
 
 clean:
 	rm -rf $(BUILD_DIR)
